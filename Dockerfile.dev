@@ -1,0 +1,140 @@
+# ============================================================
+# Stage 1: Shared PHP Base
+# ============================================================
+FROM php:8.5-fpm AS php-base
+
+
+RUN apt-get update \
+    && apt-get install -y git unzip libicu-dev libzip-dev libonig-dev \
+        libfreetype6-dev libjpeg62-turbo-dev libpng-dev libwebp-dev \
+    && docker-php-ext-configure gd \
+        --with-freetype \
+        --with-jpeg \
+        --with-webp \
+    && docker-php-ext-install gd intl zip mbstring pdo_mysql bcmath pcntl\
+    && rm -rf /var/lib/apt/lists/*
+
+# ============================================================
+# Stage 2: PHP Dependencies (Composer)
+# ============================================================
+FROM php-base AS vendor
+
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+
+WORKDIR /app
+
+COPY composer.json composer.lock ./
+
+RUN composer install \
+    --prefer-dist \
+    --no-interaction \
+    --no-progress \
+    --no-scripts \
+    --no-autoloader
+
+# Copy application source for autoload generation
+COPY . .
+
+# Generate optimized production autoloader
+RUN composer dump-autoload \
+    --optimize \
+    --no-scripts
+
+
+# ============================================================
+# Stage 3: Frontend Assets (Node.js / Vite)
+# ============================================================
+
+
+# ============================================================
+# Stage 4: Production Runtime (PHP-FPM)
+# ============================================================
+FROM php:8.5-fpm AS runtime
+
+#for dev only
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+
+# Install required runtime libraries only
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libpng16-16t64 \
+        libwebp7 \
+        libjpeg62-turbo \
+        libfreetype6 \
+        libicu76 \
+        libzip5 \
+        libonig5 \
+        libsodium23 \
+        libfcgi-bin \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy compiled PHP extensions
+COPY --from=php-base \
+    /usr/local/lib/php/extensions/ \
+    /usr/local/lib/php/extensions/
+
+# Copy PHP extension configuration
+COPY --from=php-base \
+    /usr/local/etc/php/conf.d/ \
+    /usr/local/etc/php/conf.d/
+
+WORKDIR /app
+
+# Copy Laravel application
+COPY . .
+
+# Copy production PHP dependencies
+COPY --from=vendor /app/vendor ./vendor
+
+
+# Create Laravel runtime directories
+RUN mkdir -p \
+    storage/app/public \
+    storage/framework/cache/data \
+    storage/framework/sessions \
+    storage/framework/views \
+    storage/logs \
+    bootstrap/cache
+
+
+# Set ownership for Laravel writable directories
+RUN chown -R www-data:www-data storage bootstrap/cache \
+    && chmod -R ug+rwX storage bootstrap/cache
+
+# Generate Laravel package discovery manifest
+RUN php artisan package:discover --ansi \
+    && chown -R www-data:www-data bootstrap/cache
+
+# Install production PHP configuration
+COPY docker/php/php.ini /usr/local/etc/php/conf.d/99-production.ini
+
+# Install PHP-FPM health configuration
+COPY docker/php/zz-healthcheck.conf /usr/local/etc/php-fpm.d/zz-healthcheck.conf
+
+# Install FastCGI client for PHP-FPM healthchecks
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libfcgi-bin \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install PHP-FPM healthcheck script
+COPY docker/php/healthcheck.sh /usr/local/bin/healthcheck
+
+RUN chmod +x /usr/local/bin/healthcheck
+
+
+# Run application as an unprivileged user
+USER www-data
+
+# Start PHP-FPM
+CMD ["php-fpm"]
+
+# ============================================================
+# Stage 5: Production Web Server (Nginx)
+# ============================================================
+FROM nginx:stable-alpine AS web
+
+# Copy only publicly accessible application files
+COPY --from=runtime /app/public /app/public
+
+# Install production Nginx configuration
+COPY docker/nginx/nginx-default.conf /etc/nginx/conf.d/default.conf

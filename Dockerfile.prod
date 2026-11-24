@@ -1,0 +1,113 @@
+# ============================================================
+# Stage 1: Shared PHP Base
+# ============================================================
+FROM php:8.5-fpm AS php-base
+
+RUN apt-get update \
+    && apt-get install -y git unzip libicu-dev libzip-dev libonig-dev \
+        libfreetype6-dev libjpeg62-turbo-dev libpng-dev libwebp-dev \
+    && docker-php-ext-configure gd \
+        --with-freetype \
+        --with-jpeg \
+        --with-webp \
+    && docker-php-ext-install gd intl zip mbstring pdo_mysql bcmath pcntl \
+    && rm -rf /var/lib/apt/lists/*
+
+# ============================================================
+# Stage 2: PHP Dependencies
+# ============================================================
+FROM php-base AS vendor
+
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+
+WORKDIR /app
+
+COPY composer.json composer.lock ./
+
+RUN composer install \
+    --no-dev \
+    --prefer-dist \
+    --no-interaction \
+    --no-progress \
+    --no-scripts \
+    --no-autoloader
+
+COPY . .
+
+RUN composer dump-autoload \
+    --no-dev \
+    --optimize \
+    --no-scripts
+
+# ============================================================
+# Stage 3: Production Runtime
+# ============================================================
+FROM php:8.5-fpm AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libpng16-16t64 \
+        libwebp7 \
+        libjpeg62-turbo \
+        libfreetype6 \
+        libicu76 \
+        libzip5 \
+        libonig5 \
+        libsodium23 \
+        libfcgi-bin \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=php-base \
+    /usr/local/lib/php/extensions/ \
+    /usr/local/lib/php/extensions/
+
+COPY --from=php-base \
+    /usr/local/etc/php/conf.d/ \
+    /usr/local/etc/php/conf.d/
+
+WORKDIR /app
+
+COPY . .
+
+COPY --from=vendor /app/vendor ./vendor
+
+RUN mkdir -p \
+    storage/app/public \
+    storage/framework/cache/data \
+    storage/framework/sessions \
+    storage/framework/views \
+    storage/logs \
+    bootstrap/cache
+
+RUN chown -R www-data:www-data storage bootstrap/cache \
+    && chmod -R ug+rwX storage bootstrap/cache
+
+RUN php artisan package:discover --ansi \
+    && chown -R www-data:www-data bootstrap/cache
+
+# Production PHP configuration
+COPY docker/php/php-production.ini \
+    /usr/local/etc/php/conf.d/99-production.ini
+
+# PHP-FPM healthcheck
+COPY docker/php/zz-healthcheck.conf \
+    /usr/local/etc/php-fpm.d/zz-healthcheck.conf
+
+COPY docker/php/healthcheck.sh \
+    /usr/local/bin/healthcheck
+
+RUN chmod +x /usr/local/bin/healthcheck
+
+USER www-data
+
+CMD ["php-fpm"]
+
+# ============================================================
+# Stage 4: Production Web Server
+# ============================================================
+FROM nginx:stable-alpine AS web
+
+COPY --from=runtime /app/public /app/public
+
+COPY docker/nginx/nginx-production.conf \
+    /etc/nginx/conf.d/default.conf
