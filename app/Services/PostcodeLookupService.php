@@ -26,7 +26,7 @@ class PostcodeLookupService
 
         $data = $this->fetchFromApi($postcode);
 
-        if ($data) {
+        if (!empty($data['postcode'])) {
             return $this->savePostcode($data);
         }
 
@@ -80,7 +80,7 @@ class PostcodeLookupService
             ->get("https://api.postcodes.io/postcodes/{$postcode}");
 
         if ($response->successful()) {
-            return $response->json();
+            return $response->json('result');
         }
 
         return null;
