@@ -61,6 +61,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=coverage-nginx
 
 
+
   deploy:
     needs: build
     if: github.ref == 'refs/heads/main'
@@ -70,30 +71,39 @@ jobs:
       contents: read
 
     steps:
-      - name: Configure SSH
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-        run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-
       - name: Deploy Coverage API
         env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT }}
           SSH_USER: ${{ secrets.SSH_USER }}
+          IMAGE_TAG: sha-${{ github.sha }}
         run: |
-          ssh \
-            -i ~/.ssh/deploy_key \
-            -p "$SSH_PORT" \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            "$SSH_USER@$SSH_HOST" \
-            "sudo -n /usr/local/sbin/coverage-api-deploy sha-${GITHUB_SHA}"
+          set -Eeuo pipefail
+
+          [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{40}$ ]]
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$ssh_dir/key"
+
+          cat > "$ssh_dir/known_hosts" <<'EOF'
+          [matt172.mikrus.xyz]:10172 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKROIjbDPafB4Zogi0UsJVMlasBQdVrh51xXeNdlDzx/
+          EOF
+
+          ssh_opts=(
+            -i "$ssh_dir/key"
+            -o IdentitiesOnly=yes
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts"
+            -o ConnectTimeout=15
+            -p "$SSH_PORT"
+          )
+
+          ssh "${ssh_opts[@]}" "$SSH_USER@$SSH_HOST" \
+            "sudo -n /usr/local/sbin/coverage-api-deploy $IMAGE_TAG"
+
+
