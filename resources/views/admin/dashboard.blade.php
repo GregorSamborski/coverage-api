@@ -67,7 +67,7 @@
 
             <div
                 id="import-history"
-                data-status-url="{{ route('admin.imports.status') }}"
+                data-status-url="{{ route('admin.imports.status', [], false) }}"
                 data-active="{{ $imports->contains(
                     fn ($import) => in_array(
                         $import->status,
