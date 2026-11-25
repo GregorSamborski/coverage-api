@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Route;
 Route::get('/v1/postcodes/{postcode}', [PostcodeController::class, 'show'])
     ->name('postcodes.show');
 
-Route::get('/v1/coverage/areas', AreaCoverageController::class);
+Route::get('/v1/coverage/areas', AreaCoverageController::class)
     ->name('coverage.areas');
 
 Route::get('/v1/coverage/{postcode}', [CoverageController::class, 'show'])
