@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'ofcom_mobile' => [
+        'url' => rtrim(env('OFCOM_MOBILE_URL', ''), '/') . '/{postcode}',
+        'key' => env('OFCOM_MOBILE_PRIMARY_KEY'),
+    ],
+
 ];
