@@ -20,11 +20,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         Route::post('/logout', [AuthController::class, 'logout'])
             ->name('logout');
+
+        Route::post('/imports', [DashboardController::class, 'startImport'])
+          ->name('imports.start');
+
+        Route::get('/imports/status', [DashboardController::class, 'importStatus'])
+            ->name('imports.status');
     });
 
-    Route::post('/imports', [DashboardController::class, 'startImport'])
-        ->name('imports.start');
-
-    Route::get('/imports/status', [DashboardController::class, 'importStatus'])
-        ->name('imports.status');
 });
